@@ -52,6 +52,12 @@ class MainActivity : AppCompatActivity() {
     private var currentCoin: Long? = null
     private var sessionEarned: Long = 0L
 
+    private var isKeyVerified: Boolean = false
+    private var keyExpiresAt: Long = 0L
+    private var remoteGetKeyUrl: String = ""
+    private var maintenanceMode: Boolean = false
+    private var maintenanceMsg: String = "Hệ thống đang bảo trì."
+
     companion object {
         private const val PREFS_NAME = "hoang_f4f_prefs"
         private const val KEY_TOKEN = "f4f_token"
@@ -63,6 +69,15 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_TASK_MODE = "task_mode"
         private const val KEY_MANUAL_UID = "manual_uid"
         private const val KEY_MANUAL_ACC_ID = "manual_acc_id"
+
+        private const val KEY_SERVER_URL = "key_server_url"
+        private const val KEY_LICENSE_KEY = "license_key"
+        private const val KEY_VERIFIED = "key_verified"
+        private const val KEY_EXPIRES_AT = "key_expires_at"
+        private const val KEY_REMOTE_GETKEY_URL = "remote_getkey_url"
+        private const val KEY_ANNOUNCEMENT = "remote_announcement"
+        private const val KEY_MAINTENANCE = "remote_maintenance"
+        private const val KEY_MAINTENANCE_MSG = "remote_maintenance_msg"
 
         private const val API_BASE = "https://api.follow4follow.net"
         private const val WEB_BASE = "https://follow4follow.net"
@@ -76,9 +91,48 @@ class MainActivity : AppCompatActivity() {
         binding.tvLog.movementMethod = ScrollingMovementMethod()
         loadSavedSettings()
         updateAccessibilityBadge()
+        refreshKeyUiState()
 
         binding.btnOpenAccessibility.setOnClickListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+
+        binding.btnGetKey.setOnClickListener {
+            saveSettings()
+            val targetUrl = remoteGetKeyUrl.ifBlank {
+                val base = binding.etServerUrl.text.toString().trim().trimEnd('/')
+                if (base.isNotEmpty()) "$base/getkey" else ""
+            }
+            if (targetUrl.isEmpty()) {
+                Toast.makeText(this, "Hãy nhập Key Server URL hoặc đồng bộ config trước", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.onFailure {
+                Toast.makeText(this, "Không mở được link: ${it.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        binding.btnSyncConfig.setOnClickListener {
+            saveSettings()
+            val serverUrl = binding.etServerUrl.text.toString().trim().trimEnd('/')
+            if (serverUrl.isEmpty()) {
+                Toast.makeText(this, "Vui lòng nhập Key Server URL", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            syncRemoteConfig(serverUrl)
+        }
+
+        binding.btnVerifyKey.setOnClickListener {
+            saveSettings()
+            val serverUrl = binding.etServerUrl.text.toString().trim().trimEnd('/')
+            val licenseKey = binding.etLicenseKey.text.toString().trim().uppercase()
+            if (serverUrl.isEmpty() || licenseKey.isEmpty()) {
+                Toast.makeText(this, "Nhập Key Server URL và Key trước", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            verifyKeyWithServer(serverUrl, licenseKey)
         }
 
         binding.btnLoadAccounts.setOnClickListener {
@@ -92,6 +146,17 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnStart.setOnClickListener {
+            if (maintenanceMode) {
+                Toast.makeText(this, maintenanceMsg, Toast.LENGTH_SHORT).show()
+                appendLog("Bảo trì: $maintenanceMsg")
+                return@setOnClickListener
+            }
+            if (!isKeyActive()) {
+                isKeyVerified = false
+                refreshKeyUiState()
+                Toast.makeText(this, "Key chưa kích hoạt hoặc đã hết hạn", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             if (!FollowAccessibilityService.isRunning()) {
                 Toast.makeText(this, "Hãy bật Accessibility Service trước", Toast.LENGTH_SHORT).show()
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -104,6 +169,11 @@ class MainActivity : AppCompatActivity() {
             stopAutomation("Đã dừng tool theo yêu cầu.")
         }
 
+        val serverUrl = binding.etServerUrl.text.toString().trim().trimEnd('/')
+        if (serverUrl.isNotEmpty()) {
+            syncRemoteConfig(serverUrl)
+        }
+
         val savedToken = binding.etToken.text.toString().trim()
         if (savedToken.isNotEmpty()) {
             fetchProfileAndAccounts(savedToken, binding.etXSign.text.toString().trim())
@@ -113,12 +183,125 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         updateAccessibilityBadge()
+        refreshKeyUiState()
     }
 
     override fun onDestroy() {
         runnerJob?.cancel()
         uiScope.cancel()
         super.onDestroy()
+    }
+
+    private fun getDeviceId(): String {
+        return Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown_device"
+    }
+
+    private fun isKeyActive(): Boolean {
+        if (!isKeyVerified) return false
+        val nowSec = System.currentTimeMillis() / 1000L
+        return keyExpiresAt == 0L || nowSec <= keyExpiresAt
+    }
+
+    private fun refreshKeyUiState() {
+        if (isKeyActive()) {
+            val expText = if (keyExpiresAt == 0L) {
+                "Vĩnh viễn"
+            } else {
+                SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(keyExpiresAt * 1000L))
+            }
+            binding.tvKeyStatus.text = "Trạng thái Key: ĐÃ KÍCH HOẠT ✓ (Hạn: $expText)"
+            binding.tvKeyStatus.setTextColor(getColor(R.color.accent_mint))
+        } else {
+            binding.tvKeyStatus.text = "Trạng thái Key: Chưa kích hoạt hoặc đã hết hạn"
+            binding.tvKeyStatus.setTextColor(getColor(R.color.accent_red))
+        }
+    }
+
+    private fun applyRemoteConfigJson(cfg: JSONObject?) {
+        if (cfg == null) return
+
+        if (cfg.has("tap_x")) binding.etTapX.setText(cfg.optString("tap_x", binding.etTapX.text.toString()))
+        if (cfg.has("tap_y")) binding.etTapY.setText(cfg.optString("tap_y", binding.etTapY.text.toString()))
+        if (cfg.has("delay_sec")) binding.etDelay.setText(cfg.optString("delay_sec", binding.etDelay.text.toString()))
+        if (cfg.has("loops")) binding.etLoops.setText(cfg.optString("loops", binding.etLoops.text.toString()))
+
+        val gUrl = cfg.optString("getkey_url", "")
+        if (gUrl.isNotBlank()) {
+            remoteGetKeyUrl = gUrl
+        }
+        val ann = cfg.optString("announcement", "")
+        if (ann.isNotBlank()) {
+            binding.tvAnnouncement.text = ann
+        }
+        maintenanceMode = cfg.optBoolean("maintenance", false)
+        maintenanceMsg = cfg.optString("maintenance_msg", "Hệ thống đang bảo trì.")
+
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().apply {
+            putString(KEY_TAP_X, binding.etTapX.text.toString().trim())
+            putString(KEY_TAP_Y, binding.etTapY.text.toString().trim())
+            putString(KEY_DELAY, binding.etDelay.text.toString().trim())
+            putString(KEY_LOOPS, binding.etLoops.text.toString().trim())
+            putString(KEY_REMOTE_GETKEY_URL, remoteGetKeyUrl)
+            putString(KEY_ANNOUNCEMENT, binding.tvAnnouncement.text.toString())
+            putBoolean(KEY_MAINTENANCE, maintenanceMode)
+            putString(KEY_MAINTENANCE_MSG, maintenanceMsg)
+            apply()
+        }
+    }
+
+    private fun syncRemoteConfig(serverUrl: String) {
+        appendLog("Đang đồng bộ cấu hình online từ $serverUrl/api/config ...")
+        uiScope.launch {
+            val (code, body) = httpRequest("GET", "$serverUrl/api/config", mapOf("Accept" to "application/json"))
+            if (code == 200 && body != null && body.optBoolean("ok", false)) {
+                applyRemoteConfigJson(body.optJSONObject("config"))
+                appendLog("Đã cập nhật cấu hình online thành công.")
+            } else {
+                appendLog("Không tải được config online (${body?.optString("message") ?: "HTTP $code"}).")
+            }
+        }
+    }
+
+    private fun verifyKeyWithServer(serverUrl: String, licenseKey: String) {
+        appendLog("Đang xác thực key $licenseKey ...")
+        uiScope.launch {
+            val payload = JSONObject().apply {
+                put("key", licenseKey)
+                put("device_id", getDeviceId())
+            }.toString()
+
+            val (code, body) = httpRequest(
+                "POST",
+                "$serverUrl/api/verify",
+                mapOf("Accept" to "application/json", "Content-Type" to "application/json"),
+                payload
+            )
+
+            val ok = code == 200 && body?.optBoolean("ok", false) == true
+            if (ok && body != null) {
+                isKeyVerified = true
+                keyExpiresAt = body.optLong("expires_at", 0L)
+                applyRemoteConfigJson(body.optJSONObject("config"))
+                getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().apply {
+                    putBoolean(KEY_VERIFIED, true)
+                    putLong(KEY_EXPIRES_AT, keyExpiresAt)
+                    putString(KEY_LICENSE_KEY, licenseKey)
+                    putString(KEY_SERVER_URL, serverUrl)
+                    apply()
+                }
+                refreshKeyUiState()
+                appendLog("Kích hoạt key $licenseKey thành công!")
+            } else {
+                isKeyVerified = false
+                getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                    .putBoolean(KEY_VERIFIED, false)
+                    .apply()
+                refreshKeyUiState()
+                val msg = body?.optString("message") ?: "Key không hợp lệ"
+                appendLog("Lỗi key: $msg")
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun updateAccessibilityBadge() {
@@ -133,6 +316,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadSavedSettings() {
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        binding.etServerUrl.setText(prefs.getString(KEY_SERVER_URL, "http://127.0.0.1:5000"))
+        binding.etLicenseKey.setText(prefs.getString(KEY_LICENSE_KEY, ""))
+        isKeyVerified = prefs.getBoolean(KEY_VERIFIED, false)
+        keyExpiresAt = prefs.getLong(KEY_EXPIRES_AT, 0L)
+        remoteGetKeyUrl = prefs.getString(KEY_REMOTE_GETKEY_URL, "") ?: ""
+        maintenanceMode = prefs.getBoolean(KEY_MAINTENANCE, false)
+        maintenanceMsg = prefs.getString(KEY_MAINTENANCE_MSG, "Hệ thống đang bảo trì.") ?: "Hệ thống đang bảo trì."
+        val savedAnn = prefs.getString(KEY_ANNOUNCEMENT, "")
+        if (!savedAnn.isNullOrBlank()) {
+            binding.tvAnnouncement.text = savedAnn
+        }
+
         binding.etToken.setText(prefs.getString(KEY_TOKEN, ""))
         binding.etXSign.setText(prefs.getString(KEY_X_SIGN, ""))
         binding.etTapX.setText(prefs.getString(KEY_TAP_X, "244"))
@@ -156,6 +351,8 @@ class MainActivity : AppCompatActivity() {
             else -> "follow"
         }
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().apply {
+            putString(KEY_SERVER_URL, binding.etServerUrl.text.toString().trim().trimEnd('/'))
+            putString(KEY_LICENSE_KEY, binding.etLicenseKey.text.toString().trim().uppercase())
             putString(KEY_TOKEN, binding.etToken.text.toString().trim())
             putString(KEY_X_SIGN, binding.etXSign.text.toString().trim())
             putString(KEY_TAP_X, binding.etTapX.text.toString().trim().ifEmpty { "244" })
