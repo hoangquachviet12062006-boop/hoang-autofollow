@@ -11,7 +11,6 @@
         android:orientation="vertical"
         android:padding="16dp">
 
-        <!-- Header -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -41,7 +40,7 @@
                     android:background="@drawable/bg_input_dark"
                     android:paddingHorizontal="10dp"
                     android:paddingVertical="4dp"
-                    android:text="v2.0"
+                    android:text="v3.0"
                     android:textColor="@color/accent_gold"
                     android:textSize="12sp"
                     android:textStyle="bold" />
@@ -131,7 +130,6 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Auth & TikTok Account -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -256,7 +254,6 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Task & Coordinate Config -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -460,7 +457,6 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Live Log -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -485,7 +481,7 @@
                 android:background="@drawable/bg_log_panel"
                 android:padding="10dp"
                 android:scrollbars="vertical"
-                android:text="Sẵn sàng chạy nhiệm vụ Follow4Follow...\n"
+                android:text="Sẵn sàng chạy nhiệm vụ Follow4Follow v3.0...\n"
                 android:textColor="#E2E8F0"
                 android:textSize="12sp" />
         </LinearLayout>
