@@ -192,7 +192,7 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun getDeviceId(): String {
+    private private fun getAndroidDeviceId(): String {
         return Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown_device"
     }
 
@@ -267,7 +267,7 @@ class MainActivity : AppCompatActivity() {
         uiScope.launch {
             val payload = JSONObject().apply {
                 put("key", licenseKey)
-                put("device_id", getDeviceId())
+                put("device_id", getAndroidDeviceId())
             }.toString()
 
             val (code, body) = httpRequest(
