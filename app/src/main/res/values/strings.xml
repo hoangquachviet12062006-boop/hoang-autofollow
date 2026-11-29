@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Hoang Auto Follow</string>
+    <string name="app_name">Hoang AutoFollow</string>
+    <string name="accessibility_service_description">Hoang AutoFollow tự động tương tác Follow, Like và LIVE trên TikTok để hỗ trợ hoàn thành nhiệm vụ.</string>
 </resources>
